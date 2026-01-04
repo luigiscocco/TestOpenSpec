@@ -1,0 +1,1 @@
+Modify the bar colors for the lots in the bar chart using only the yellow color scale.

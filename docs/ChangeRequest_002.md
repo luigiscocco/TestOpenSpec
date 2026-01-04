@@ -1,0 +1,1 @@
+Implement first-in-first-out (FIFO) logic for the bar chart: when a new lot is added, it should appear as the bottom-most bar, pushing existing bars upward.

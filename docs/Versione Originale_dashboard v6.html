@@ -1,0 +1,1102 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Altesia - Dashboard 10.2 (Random Lots)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" />
+    
+    <style>
+        .striped-bar {
+            background-image: linear-gradient(45deg,rgba(255,255,255,.15) 25%,transparent 25%,transparent 50%,rgba(255,255,255,.15) 50%,rgba(255,255,255,.15) 75%,transparent 75%,transparent);
+            background-size: 1rem 1rem;
+        }
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
+        ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 3px; }
+        ::-webkit-scrollbar-track { background: #e2e8f0; }
+        
+        input[type="time"]::-webkit-calendar-picker-indicator { filter: invert(0.5); cursor: pointer; }
+        
+        .fade-enter-active, .fade-leave-active { transition: opacity 0.15s ease; }
+        .fade-enter-from, .fade-leave-to { opacity: 0; }
+
+        .slide-enter-active, .slide-leave-active { transition: max-height 0.3s ease-out, opacity 0.3s ease-out; max-height: 500px; overflow: hidden; }
+        .slide-enter-from, .slide-leave-to { max-height: 0; opacity: 0; }
+
+        .list-move, .list-enter-active, .list-leave-active { transition: all 0.5s ease; }
+        .list-leave-active { position: absolute; width: 100%; z-index: 0; }
+        .list-enter-from { opacity: 0; transform: translateY(-10px); }
+        .list-leave-to { opacity: 0; transform: scale(0.9); }
+
+        .tooltip-arrow-top::after { content: " "; position: absolute; top: 100%; left: 50%; margin-left: -5px; border-width: 5px; border-style: solid; border-color: #1e293b transparent transparent transparent; }
+        .tooltip-arrow-bottom::after { content: " "; position: absolute; bottom: 100%; left: 50%; margin-left: -5px; border-width: 5px; border-style: solid; border-color: transparent transparent #1e293b transparent; }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 h-screen flex flex-col overflow-hidden text-sm font-sans" @keydown.esc="resetSelection">
+
+    <div id="app" class="flex flex-col h-full relative">
+
+        <!-- GLOBAL TOOLTIP -->
+        <transition name="fade">
+            <div v-if="hoverContext" 
+                 class="fixed z-[100] bg-slate-800 text-white text-[10px] p-2 rounded shadow-2xl pointer-events-none w-48 border border-slate-600"
+                 :style="{ top: tooltipY + 'px', left: tooltipX + 'px' }">
+                
+                <div class="font-bold text-indigo-300 mb-1 border-b border-slate-600 pb-1 uppercase tracking-wider flex justify-between">
+                    <span>{{ getLineName(hoverLine) }}</span>
+                    <span v-if="hoverContext==='LOT'" class="text-[8px] bg-amber-900 text-amber-100 px-1 rounded">LOTTO</span>
+                    <span v-else class="text-[8px] bg-blue-900 text-blue-100 px-1 rounded">ORDINE</span>
+                </div>
+                
+                <div v-if="hoverContext === 'ORDER'">
+                    <div class="grid grid-cols-3 gap-2 mb-1">
+                        <span class="opacity-60 text-[9px]">Articolo:</span>
+                        <span class="col-span-2 font-bold text-white truncate">{{ getLineStatus(hoverLine).article || '---' }}</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2 mb-1">
+                        <span class="opacity-60 text-[9px]">Residuo:</span>
+                        <span class="col-span-2 font-mono text-xl text-blue-400 font-bold leading-none">{{ getLineResidue(hoverLine) }} <span class="text-[8px]">cs</span></span>
+                    </div>
+                </div>
+
+                <div v-else-if="hoverContext === 'LOT' && hoverLotData">
+                    <div class="text-center py-2">
+                        <span class="opacity-60 text-[8px] uppercase block mb-1">Codice Lotto</span>
+                        <span class="font-mono text-amber-400 font-bold text-lg block tracking-wide">{{ hoverLotData.code }}</span>
+                    </div>
+                </div>
+            </div>
+        </transition>
+
+        <!-- HEADER -->
+        <header class="bg-white shadow-sm z-50 px-4 py-2 flex justify-between items-center border-b border-slate-300 h-14 shrink-0">
+            <div class="flex items-center gap-4">
+                <div class="bg-indigo-800 text-white p-1.5 rounded font-bold text-lg shadow-md tracking-wider">
+                    <i class="fas fa-industry"></i> ALTESIA
+                </div>
+                
+                <div class="flex items-center gap-3">
+                    <div class="flex items-center gap-2 bg-slate-50 p-1 rounded border border-slate-200 transition-colors" 
+                         :class="{'ring-2 ring-red-200 bg-red-50': isPastDate, 'ring-2 ring-blue-200 bg-blue-50': isFutureDate}">
+                        <label class="text-[10px] text-slate-500 font-bold uppercase px-1">Pianificazione:</label>
+                        <input type="date" v-model="planningDate" class="font-bold text-slate-700 bg-transparent border-none focus:outline-none text-xs cursor-pointer">
+                        <span v-if="isPastDate" class="text-[9px] bg-red-600 text-white px-1.5 rounded font-bold uppercase">STORICO</span>
+                        <span v-if="isFutureDate" class="text-[9px] bg-blue-600 text-white px-1.5 rounded font-bold uppercase">FUTURO</span>
+                    </div>
+
+                    <div class="flex items-center bg-slate-50 p-1 rounded border border-slate-200">
+                        <label class="text-[10px] text-slate-500 font-bold uppercase px-2"><i class="fas fa-filter mr-1"></i>Vista:</label>
+                        <select v-model="selectedDept" class="bg-transparent text-xs font-bold text-slate-700 outline-none cursor-pointer pr-2">
+                            <option value="ALL">Tutti i Reparti</option>
+                            <option value="TAGLIO">Taglio Sfuso</option>
+                            <option value="IMBALLO">Imballo Sfuso</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="flex items-center gap-4">
+                <div class="text-[9px] text-slate-400 border border-slate-200 rounded px-2 py-1 bg-slate-50 flex flex-col items-end leading-tight">
+                    <span><i class="fas fa-weight-hanging text-green-500 mr-1"></i> Consumo Kg</span>
+                    <span>Live Simulation</span>
+                </div>
+
+                <div v-if="currentMode !== 'VIEW'" class="flex items-center gap-3 animate-pulse bg-indigo-50 px-3 py-1 rounded border border-indigo-200 shadow-md">
+                    <span class="text-xs font-bold uppercase tracking-wider" 
+                          :class="currentMode === 'ORDER' ? 'text-indigo-700' : 'text-amber-700'">
+                        {{ currentMode === 'ORDER' ? 'ASSEGNA ORDINE' : 'ASSEGNA LOTTO' }}
+                    </span>
+                    <button @click="confirmAssignment" 
+                            :disabled="!canConfirm"
+                            class="bg-green-600 text-white px-4 py-1.5 rounded shadow hover:bg-green-700 disabled:bg-slate-300 disabled:cursor-not-allowed font-bold text-xs transition-transform transform active:scale-95 flex items-center gap-2 ml-2">
+                        <i class="fas fa-check"></i> CONFERMA
+                    </button>
+                    <button @click="resetSelection" class="text-slate-400 hover:text-red-500 hover:bg-red-50 p-1 rounded transition" title="Annulla (ESC)"><i class="fas fa-times fa-lg"></i></button>
+                </div>
+
+                <div class="flex flex-col items-end bg-slate-50 px-3 py-1 rounded border border-slate-200">
+                    <span class="text-[9px] text-slate-500 font-bold uppercase">Prossimo Arrivo</span>
+                    <span class="text-lg font-mono font-black text-indigo-800 leading-none">{{ dynamicCountdown }}</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- MAIN LAYOUT -->
+        <main class="flex-1 flex overflow-hidden">
+            
+            <!-- LEFT: ORDERS -->
+            <div class="w-[25%] bg-white border-r border-slate-200 flex flex-col shadow-lg z-20">
+                <div class="p-2 border-b bg-slate-50 flex justify-between items-center">
+                    <span class="font-bold text-xs uppercase text-slate-600"><i class="fas fa-boxes mr-1"></i> Bacino Ordini</span>
+                    <div class="flex items-center gap-2">
+                        <!-- SELECTOR FILTRO STATO -->
+                        <div class="flex items-center bg-slate-50 px-1 py-0.5 rounded border border-slate-200">
+                            <select v-model="orderFilterStatus" class="bg-transparent text-[9px] font-bold text-slate-600 outline-none cursor-pointer">
+                                <option value="ACTIVE">Non Evasi</option>
+                                <option value="COMPLETED">Solo Evasi</option>
+                                <option value="ALL">Tutti</option>
+                            </select>
+                        </div>
+                        <span class="bg-indigo-100 text-indigo-700 px-1.5 rounded-full text-[10px] font-bold">{{ filteredOrders.length }}</span>
+                        <button @click="showFilters = !showFilters" 
+                                class="text-xs px-2 py-1 rounded border transition-colors flex items-center gap-1"
+                                :class="showFilters ? 'bg-slate-200 text-slate-800 border-slate-300' : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50'">
+                            <i class="fas fa-filter"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <transition name="slide">
+                    <div v-if="showFilters" class="p-3 bg-slate-50 border-b border-slate-200 grid grid-cols-2 gap-2 text-xs shadow-inner">
+                        <div class="col-span-2">
+                            <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Articolo</label>
+                            <select v-model="filters.article" class="w-full border border-slate-300 rounded p-1 bg-white focus:ring-1 focus:ring-indigo-500 outline-none">
+                                <option value="">Tutti</option>
+                                <option v-for="art in uniqueArticles" :value="art.code">{{ art.code }} - {{ art.desc }}</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Commessa</label>
+                            <select v-model="filters.commessa" class="w-full border border-slate-300 rounded p-1 bg-white focus:ring-1 focus:ring-indigo-500 outline-none">
+                                <option value="">Tutte</option>
+                                <option v-for="com in uniqueCommesse" :value="com">{{ com }}</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Linea Prezzo</label>
+                            <input type="number" v-model="filters.priceLine" placeholder="0-999" min="0" max="999" class="w-full border border-slate-300 rounded p-1 focus:ring-1 focus:ring-indigo-500 outline-none">
+                        </div>
+                        <div class="col-span-2">
+                            <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Range Consegna</label>
+                            <div class="flex gap-2">
+                                <input type="date" v-model="filters.dateStart" class="w-1/2 border border-slate-300 rounded p-1 text-[10px]">
+                                <input type="date" v-model="filters.dateEnd" class="w-1/2 border border-slate-300 rounded p-1 text-[10px]">
+                            </div>
+                        </div>
+                        <div class="col-span-2 text-right mt-1">
+                            <button @click="resetFilters" class="text-[10px] text-red-500 hover:underline">Resetta Filtri</button>
+                        </div>
+                    </div>
+                </transition>
+
+                <div class="p-2 border-b bg-white" v-if="!showFilters">
+                    <input type="text" placeholder="Ricerca veloce testo..." v-model="searchOrder" class="w-full text-xs border border-slate-300 rounded p-1.5 focus:ring-1 focus:ring-indigo-500 outline-none">
+                </div>
+
+                <div class="flex-1 overflow-y-auto p-2 space-y-2 bg-slate-50/50">
+                    <div v-for="order in filteredOrders" :key="order.id"
+                         @click="selectOrder(order)"
+                         class="bg-white border rounded p-2 cursor-pointer transition hover:shadow-md group relative new-item"
+                         :class="[
+                            selectedOrder?.id === order.id ? 'ring-2 ring-indigo-500 border-indigo-500 z-10' : 'border-slate-200 hover:border-indigo-300',
+                            getOrderClass(order),
+                            currentMode === 'LOT' ? 'opacity-50 pointer-events-none' : ''
+                         ]">
+                        <div class="flex justify-between items-start text-xs font-bold text-slate-700">
+                            <div class="flex flex-col">
+                                <span class="text-indigo-700 font-bold uppercase">{{ order.articleCode }}</span>
+                                <span class="text-[10px] text-slate-500 truncate w-32">{{ order.articleDesc }}</span>
+                            </div>
+                            <div class="flex flex-col items-end">
+                                <span class="bg-slate-100 text-slate-500 px-1.5 rounded text-[10px] border border-slate-200">{{ order.commessa }}</span>
+                                <span class="text-[9px] text-slate-400 mt-1">LP: {{ order.priceLine }}</span>
+                            </div>
+                        </div>
+                        <div class="mt-2 flex justify-between items-end">
+                            <span class="text-[9px] px-1 rounded border" :class="getGoodsClass(order.goodsType)">{{ order.goodsType }}</span>
+                            <div class="flex flex-col items-end text-[10px]">
+                                <span class="text-[9px] text-slate-400 font-bold" :class="{'text-red-500': order.deliveryDate === todayStr}"><i class="fas fa-calendar-alt"></i> {{ formatDate(order.deliveryDate) }}</span>
+                                <div class="mt-0.5 font-bold">
+                                    <span class="text-slate-400 mr-1">Tot: {{ order.targetQty }} cx</span>
+                                    <span class="text-slate-800">Res: {{ getOrderResidual(order) }} cx</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2. GRAFICI LINEE (CENTRO) -->
+            <div class="w-[55%] flex flex-col bg-slate-100 overflow-hidden relative">
+                <div class="flex-1 overflow-y-auto p-4 space-y-6">
+                    
+                    <!-- REPARTO TAGLIO -->
+                    <div v-if="selectedDept === 'ALL' || selectedDept === 'TAGLIO'" 
+                         class="bg-white p-3 rounded-xl shadow-sm border border-slate-200 relative transition-all duration-300 flex flex-col"
+                         :class="selectedDept === 'TAGLIO' ? 'h-[95%]' : ''">
+                         
+                        <h3 class="font-bold text-[10px] text-slate-400 uppercase border-b pb-1 mb-2 flex justify-between shrink-0">
+                            <span>Reparto Taglio Sfuso</span>
+                            <span class="text-[9px] bg-slate-100 px-2 rounded">10 Linee</span>
+                        </h3>
+
+                        <div class="grid grid-cols-10 gap-2 flex-1 min-h-[220px]">
+                            <div v-for="line in lines.filter(l => l.dept === 'TAGLIO')" :key="line.id" 
+                                 class="relative h-full flex flex-col items-center justify-end rounded p-1 transition-all duration-150 cursor-pointer group"
+                                 :class="[
+                                    selectedLineForDetail === line.id ? 'bg-indigo-50 ring-2 ring-indigo-600 z-10' : 'hover:bg-slate-50',
+                                    (currentMode !== 'VIEW' && !showAssignmentControls(line)) ? 'opacity-40 grayscale pointer-events-none' : ''
+                                 ]"
+                                 @click="handleLineClick(line.id)"
+                                 @mousemove="updateTooltipPos($event, line.id, 'TAGLIO')" 
+                                 @mouseleave="clearHover">
+                                
+                                <div v-if="showAssignmentControls(line)" class="absolute -top-3 w-full flex justify-center z-50" @click.stop>
+                                    <div class="flex flex-col items-center bg-white border border-indigo-200 rounded shadow-sm p-1 gap-1">
+                                        <input type="checkbox" :checked="isLineSelected(line.id)" @change="toggleLineSelection(line.id)" class="w-4 h-4 text-indigo-600 rounded cursor-pointer border-slate-300 focus:ring-0">
+                                        <input v-if="currentMode === 'ORDER' && isLineSelected(line.id)" type="number" v-model.number="assignmentMap[line.id]" class="w-10 text-center text-[10px] font-bold border border-indigo-300 rounded px-0 py-0.5 text-indigo-700 bg-slate-50 focus:outline-none focus:border-indigo-500 shadow-inner h-6">
+                                    </div>
+                                </div>
+
+                                <div class="flex items-end gap-1 h-full w-full justify-center pb-8 relative pointer-events-auto px-1">
+                                    <div class="w-1/2 h-full relative flex items-end" @mouseenter="onHoverBar(line.id, 'ORDER')" @mouseleave="onHoverBar(line.id, null)">
+                                        <div class="w-full bg-blue-500 opacity-80 rounded-t-sm transition-all duration-500" :style="{height: getPct(getLineResidue(line.id), line.capacity) + '%'}"></div>
+                                        <div v-if="currentMode === 'ORDER' && isLineSelected(line.id)" class="absolute w-full bg-indigo-300 striped-bar z-20 border-t border-white/50" :style="{height: getPct(assignmentMap[line.id], line.capacity) + '%', bottom: getPct(getLineResidue(line.id), line.capacity) + '%'}"></div>
+                                        <div class="absolute bottom-0 w-full h-full bg-blue-100 -z-10 rounded-t-sm"></div>
+                                    </div>
+                                    <div class="w-1/2 h-full relative flex flex-col-reverse justify-start overflow-hidden rounded-t-sm bg-slate-100">
+                                        <transition-group name="list">
+                                            <div v-for="(lot, idx) in getLineStack(line.id)" :key="lot.uId"
+                                                 class="w-full border-b border-white/20 relative transition-all duration-500"
+                                                 :style="{height: getPct(lot.weightKg, 40000) + '%', backgroundColor: lot.color}"
+                                                 :class="idx === 0 ? 'ring-1 ring-white/50 z-10' : 'opacity-80'"
+                                                 @mouseenter.stop="onHoverLot(line.id, lot)">
+                                                 <div class="absolute bottom-0 left-0 right-0 bg-black/20 transition-all duration-1000" 
+                                                      :style="{height: (100 - (lot.remainingKg / lot.initialKg * 100)) + '%'}"></div>
+                                                 <div v-if="idx === 0" class="absolute inset-0 bg-white/10 animate-pulse flex items-center justify-center"></div>
+                                            </div>
+                                        </transition-group>
+                                    </div>
+                                </div>
+
+                                <div class="absolute bottom-0 w-full text-center pointer-events-none pb-1">
+                                    <div class="font-bold text-[9px] text-slate-700 truncate px-0.5 mb-0.5">{{ line.name }}</div>
+                                    <div class="text-[10px] text-indigo-800 font-bold font-mono bg-indigo-50 border border-indigo-100 rounded mx-auto w-fit px-1 shadow-sm leading-tight">
+                                        {{ getLineResidue(line.id) }}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- REPARTO IMBALLO -->
+                    <div v-if="selectedDept === 'ALL' || selectedDept === 'IMBALLO'"
+                         class="bg-white p-3 rounded-xl shadow-sm border border-slate-200 relative transition-all duration-300 flex flex-col"
+                         :class="selectedDept === 'IMBALLO' ? 'h-[95%]' : ''">
+                         
+                        <h3 class="font-bold text-[10px] text-slate-400 uppercase border-b pb-1 mb-2 flex justify-between shrink-0">
+                            <span>Reparto Imballo Sfuso</span>
+                            <span class="text-[9px] bg-slate-100 px-2 rounded">10 Linee</span>
+                        </h3>
+                        <div class="grid grid-cols-10 gap-2 flex-1 min-h-[220px]">
+                            <div v-for="line in lines.filter(l => l.dept === 'IMBALLO')" :key="line.id" 
+                                 class="relative h-full flex flex-col items-center justify-end rounded p-1 transition-all duration-150 cursor-pointer group"
+                                 :class="[
+                                    selectedLineForDetail === line.id ? 'bg-indigo-50 ring-2 ring-indigo-600 z-10' : 'hover:bg-slate-50',
+                                    (currentMode !== 'VIEW' && !showAssignmentControls(line)) ? 'opacity-40 grayscale pointer-events-none' : ''
+                                 ]"
+                                 @click="handleLineClick(line.id)"
+                                 @mousemove="updateTooltipPos($event, line.id, 'IMBALLO')"
+                                 @mouseleave="clearHover">
+                                
+                                <div v-if="showAssignmentControls(line)" class="absolute -top-3 w-full flex justify-center z-50" @click.stop>
+                                    <div class="flex flex-col items-center bg-white border border-indigo-200 rounded shadow-sm p-1 gap-1">
+                                        <input type="checkbox" :checked="isLineSelected(line.id)" @change="toggleLineSelection(line.id)" class="w-4 h-4 text-indigo-600 rounded cursor-pointer border-slate-300 focus:ring-0">
+                                        <input v-if="currentMode === 'ORDER' && isLineSelected(line.id)" type="number" v-model.number="assignmentMap[line.id]" class="w-10 text-center text-[10px] font-bold border border-indigo-300 rounded px-0 py-0.5 text-indigo-700 bg-slate-50 focus:outline-none focus:border-indigo-500 shadow-inner h-6">
+                                    </div>
+                                </div>
+
+                                <div class="flex items-end gap-1 h-full w-full justify-center pb-8 relative pointer-events-auto px-1">
+                                    <div class="w-1/2 h-full relative flex items-end" @mouseenter="onHoverBar(line.id, 'ORDER')" @mouseleave="onHoverBar(line.id, null)">
+                                        <div class="w-full bg-blue-500 opacity-80 rounded-t-sm transition-all duration-500" :style="{height: getPct(getLineResidue(line.id), line.capacity) + '%'}"></div>
+                                        <div v-if="currentMode === 'ORDER' && isLineSelected(line.id)" class="absolute w-full bg-indigo-300 striped-bar z-20 border-t border-white/50" :style="{height: getPct(assignmentMap[line.id], line.capacity) + '%', bottom: getPct(getLineResidue(line.id), line.capacity) + '%'}"></div>
+                                        <div class="absolute bottom-0 w-full h-full bg-blue-100 -z-10 rounded-t-sm"></div>
+                                    </div>
+                                    <div class="w-1/2 h-full relative flex flex-col-reverse justify-start overflow-hidden rounded-t-sm bg-slate-100">
+                                        <transition-group name="list">
+                                            <div v-for="(lot, idx) in getLineStack(line.id)" :key="lot.uId"
+                                                 class="w-full border-b border-white/20 relative transition-all duration-500"
+                                                 :style="{height: getPct(lot.weightKg, 40000) + '%', backgroundColor: lot.color}"
+                                                 :class="idx === 0 ? 'ring-1 ring-white/50 z-10' : 'opacity-80'"
+                                                 @mouseenter.stop="onHoverLot(line.id, lot)">
+                                                 <div class="absolute bottom-0 left-0 right-0 bg-black/20 transition-all duration-1000" 
+                                                      :style="{height: (100 - (lot.remainingKg / lot.initialKg * 100)) + '%'}"></div>
+                                                 <div v-if="idx === 0" class="absolute inset-0 bg-white/20 animate-pulse flex items-center justify-center"></div>
+                                            </div>
+                                        </transition-group>
+                                    </div>
+                                </div>
+
+                                <div class="absolute bottom-0 w-full text-center pointer-events-none pb-1">
+                                    <div class="font-bold text-[9px] text-slate-700 truncate px-0.5 mb-0.5">{{ line.name }}</div>
+                                    <div class="text-[10px] text-indigo-800 font-bold font-mono bg-indigo-50 border border-indigo-100 rounded mx-auto w-fit px-1 shadow-sm leading-tight">
+                                        {{ getLineResidue(line.id) }}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3. CODA (BOTTOM) -->
+                <div class="h-1/3 bg-white border-t border-slate-200 flex flex-col shadow-inner z-30 relative shrink-0">
+                    <div class="p-2 bg-slate-50 border-b flex justify-between items-center h-10 shrink-0">
+                        <div class="flex items-center gap-4">
+                            <span class="font-bold text-slate-700 text-xs uppercase tracking-wide">
+                                Coda Linea: <span class="text-indigo-600">{{ selectedLineForDetail ? getLineName(selectedLineForDetail) : (selectedDept !== 'ALL' ? 'Reparto ' + selectedDept : 'Tutte') }}</span>
+                            </span>
+                            
+                            <!-- GRID FILTERS -->
+                            <div class="flex bg-white rounded border border-slate-300 overflow-hidden shadow-sm">
+                                <button @click="gridFilter='ALL'" class="px-3 py-0.5 text-[10px] font-bold border-r" :class="gridFilter==='ALL' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-50'">TUTTI</button>
+                                <button @click="gridFilter='RUNNING'" class="px-3 py-0.5 text-[10px] font-bold border-r" :class="gridFilter==='RUNNING' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-50'">IN CORSO</button>
+                                <button @click="gridFilter='DONE'" class="px-3 py-0.5 text-[10px] font-bold" :class="gridFilter==='DONE' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-50'">COMPLETATI</button>
+                            </div>
+                            
+                            <span class="text-[10px] text-slate-400">Elementi: {{ gridTasks.length }}</span>
+                        </div>
+                        <div v-if="selectedLineForDetail" class="text-[10px]">
+                             <button @click="selectedLineForDetail = null" class="text-slate-500 hover:text-slate-800 font-bold"><i class="fas fa-times"></i> MOSTRA TUTTE</button>
+                        </div>
+                    </div>
+
+                    <div class="flex-1 overflow-auto bg-white relative">
+                        <table class="w-full text-left text-xs border-collapse">
+                            <thead class="bg-slate-100 text-slate-500 sticky top-0 z-10 shadow-sm font-semibold uppercase text-[9px]">
+                                <tr>
+                                    <th class="p-2 w-6"></th>
+                                    <!-- SORTABLE HEADERS (MULTISORT) -->
+                                    <th class="p-2 cursor-pointer hover:bg-slate-200" @click="sortBy('prodDate')">Ora Ins. <span v-html="getSortIcon('prodDate')"></span></th>
+                                    <th class="p-2 cursor-pointer hover:bg-slate-200" @click="sortBy('lineId')">Linea <span v-html="getSortIcon('lineId')"></span></th>
+                                    <th class="p-2 cursor-pointer hover:bg-slate-200" @click="sortBy('lotCode')">Lotto <span v-html="getSortIcon('lotCode')"></span></th>
+                                    <th class="p-2 cursor-pointer hover:bg-slate-200" @click="sortBy('articleCode')">Articolo <span v-html="getSortIcon('articleCode')"></span></th>
+                                    <th class="p-2 cursor-pointer hover:bg-slate-200" @click="sortBy('commessa')">Commessa <span v-html="getSortIcon('commessa')"></span></th>
+                                    <th class="p-2">LP</th>
+                                    <th class="p-2 text-right">Assegnato</th>
+                                    <th class="p-2 text-right">Fatto</th>
+                                    <th class="p-2 text-center">Act</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100">
+                                <tr v-for="task in sortedGridTasks" :key="task.id" class="hover:bg-slate-50">
+                                    <td class="p-2 text-center"><div class="w-2 h-2 rounded-full mx-auto" :class="statusClass(task)"></div></td>
+                                    <td class="p-2 font-mono text-slate-500">{{ formatTime(task.createdAt) }}</td>
+                                    <td class="p-2 font-bold text-slate-600">{{ getLineName(task.lineId) }}</td>
+                                    <td class="p-2 font-mono font-bold" :class="task.lotCode ? 'text-amber-600' : 'text-slate-300 italic'">{{ task.lotCode || 'Non Ass.' }}</td>
+                                    <td class="p-2 font-semibold text-slate-700">{{ task.articleCode }}</td>
+                                    <td class="p-2 font-mono text-xs">{{ task.commessa }}</td>
+                                    <td class="p-2 text-xs text-slate-500">{{ task.priceLine }}</td>
+                                    <td class="p-2 text-right font-bold">{{ task.qty }}</td>
+                                    <td class="p-2 text-right">{{ task.done }}</td>
+                                    <td class="p-2 text-center">
+                                        <button v-if="task.status !== 'COMPLETATO' && !isPastDate" @click="deleteOrCloseTask(task)" class="text-red-400 hover:text-red-600"><i class="fas fa-trash"></i></button>
+                                    </td>
+                                </tr>
+                                <tr v-if="sortedGridTasks.length === 0">
+                                    <td colspan="10" class="p-4 text-center text-slate-400 italic">Nessun task trovato con i filtri correnti.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RIGHT: LOTS -->
+            <div class="w-[20%] bg-white border-l border-slate-200 flex flex-col shadow-lg z-20">
+                <div class="flex border-b border-slate-200 bg-slate-50">
+                    <button @click="activeLotTab = 'IN_LINEA'" class="flex-1 py-2 font-bold text-[10px] uppercase border-b-2 transition-colors" :class="activeLotTab === 'IN_LINEA' ? 'border-indigo-600 text-indigo-700 bg-white' : 'border-transparent text-slate-500'">In Linea</button>
+                    <button @click="activeLotTab = 'FUORI_LINEA'" class="flex-1 py-2 font-bold text-[10px] uppercase border-b-2 transition-colors" :class="activeLotTab === 'FUORI_LINEA' ? 'border-amber-500 text-amber-700 bg-white' : 'border-transparent text-slate-500'">Fuori Linea</button>
+                </div>
+
+                <div v-if="activeLotTab === 'FUORI_LINEA'" class="p-2 border-b bg-amber-50 flex items-center justify-between gap-1">
+                    <label class="text-[9px] uppercase font-bold text-amber-700">Data Lotto:</label>
+                    <input type="date" v-model="offlineDate" class="text-[10px] p-1 rounded border border-amber-300 bg-white focus:outline-none w-24">
+                </div>
+
+                <div class="flex-1 overflow-y-auto p-2 space-y-2 bg-slate-50/50">
+                    <div v-for="lot in visibleLots" :key="lot.id" 
+                         @click="selectLot(lot)"
+                         class="bg-white border rounded p-2 cursor-pointer transition hover:shadow-md relative new-item"
+                         :class="[
+                            selectedLot?.id === lot.id ? 'ring-2 ring-amber-500 border-amber-500 z-10 bg-amber-50' : 'border-slate-200',
+                            currentMode === 'ORDER' || isPastDate ? 'opacity-50 grayscale pointer-events-none' : ''
+                         ]">
+                        <div class="absolute left-0 top-0 bottom-0 w-1.5 rounded-l" :style="{backgroundColor: lot.color}"></div>
+                        <div class="flex justify-between items-start pl-3">
+                            <div class="font-mono font-bold text-sm text-slate-800">{{ lot.code }}</div>
+                            <div v-if="lot.type === 'IN_LINEA'" class="flex flex-col items-end z-20" @click.stop>
+                                <label class="text-[8px] text-slate-400 font-bold uppercase mb-0.5">Stork</label>
+                                <input type="time" v-model="lot.storkTime" class="text-[10px] font-bold text-right w-16 p-0 border-b border-dashed border-slate-300 focus:border-indigo-500 bg-transparent text-indigo-700 outline-none">
+                            </div>
+                            <div v-else class="text-[9px] text-amber-600 bg-amber-100 px-1 rounded">{{ formatDate(lot.storageDate) }}</div>
+                        </div>
+                        <div class="text-[10px] text-slate-500 uppercase font-bold mt-1 pl-3">{{ lot.productType }}</div>
+                        <div class="grid grid-cols-2 gap-1 text-[10px] mt-2 bg-slate-50 p-1 rounded ml-3">
+                            <div class="text-slate-500">Pz: <b class="text-slate-700">{{ formatNumber(lot.numChickens) }}</b></div>
+                            <!-- RESIDUO KG VISIBILE -->
+                            <div class="text-right text-slate-500">
+                                <span class="block text-[9px] text-slate-400">Tot: {{ formatNumber(lot.initialKg) }} Kg</span>
+                                <span class="font-bold text-indigo-700">Res: {{ formatNumber(lot.remainingKg) }} Kg</span>
+                            </div>
+                        </div>
+                        <!-- Progress bar -->
+                        <div class="w-full bg-slate-100 h-1 mt-1 rounded-full overflow-hidden ml-3" style="width: calc(100% - 0.75rem)">
+                            <div class="h-full bg-indigo-500 transition-all duration-500" :style="{width: Math.max(0, (lot.remainingKg / lot.initialKg * 100)) + '%'}"></div>
+                        </div>
+                    </div>
+                    <div v-if="visibleLots.length === 0" class="text-center text-slate-400 italic p-4 text-xs">
+                        Nessun lotto disponibile.
+                    </div>
+                </div>
+            </div>
+
+        </main>
+    </div>
+
+    <script>
+        const { createApp } = Vue;
+
+        const DEPARTMENTS = ['TAGLIO', 'IMBALLO'];
+        const GOODS_TYPES = ['FRESCO', 'VENDITA GUIDATA', 'NON VENDIBILE'];
+        const COLORS = ['#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', '#06b6d4', '#3b82f6', '#6366f1', '#8b5cf6', '#d946ef', '#f43f5e', '#57534e'];
+        
+        const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1) + min);
+        const randomItem = (arr) => arr[Math.floor(Math.random() * arr.length)];
+        const formatYMD = (date) => date.toISOString().split('T')[0];
+        const addDays = (date, days) => { const d = new Date(date); d.setDate(d.getDate() + days); return d; };
+
+        // Unique Counter for Lots
+        let lotCounter = 1;
+
+        // Generators
+        const createLot = (type, dateOffset = 0) => {
+            const date = addDays(new Date(), dateOffset);
+            const dateStr = formatYMD(date);
+            const dateShort = dateStr.replace(/-/g,'').substring(2);
+            // Sequential Code
+            const code = `L${dateShort}-${String(lotCounter++).padStart(3, '0')}`;
+            
+            const w = randomInt(10000, 50000); 
+
+            return {
+                id: Math.random().toString(36).substr(2, 9),
+                code: code,
+                productType: type === 'IN_LINEA' ? 'POLLO VIVO' : 'SEZIONATO EST.',
+                storkTime: null, 
+                numChickens: randomInt(10000, 20000),
+                weightKg: w,
+                initialKg: w,
+                remainingKg: w,
+                type: type,
+                storageDate: dateStr,
+                tsStart: Date.now(),
+                color: randomItem(COLORS),
+                boxesCount: 0 // Track for probability
+            };
+        };
+
+        const createOrder = (dateOffset = 0) => {
+            const dept = randomItem(DEPARTMENTS);
+            const delivery = addDays(new Date(), dateOffset + randomInt(0, 3)); 
+            return {
+                id: Math.random().toString(36).substr(2, 9),
+                articleCode: `${randomInt(10000, 99999)}`, 
+                article: `ART-${randomInt(100, 999)}`, 
+                articleDesc: dept === 'TAGLIO' ? 'ALETTE DI POLLO' : 'BUSTO BUSTO', 
+                commessa: `C${randomInt(100, 999)}`,
+                priceLine: randomInt(0, 999),
+                targetQty: randomInt(100, 600),
+                dept: dept,
+                goodsType: randomItem(GOODS_TYPES),
+                deliveryDate: formatYMD(delivery),
+                unitWeight: (randomInt(5, 25) / 10),
+                itemsPerBox: randomInt(6, 20)
+            };
+        };
+
+        createApp({
+            data() {
+                return {
+                    todayStr: formatYMD(new Date()),
+                    planningDate: formatYMD(new Date()),
+                    offlineDate: formatYMD(new Date()),
+                    searchOrder: '',
+                    
+                    showCompletedOrders: false,
+                    selectedDept: 'ALL',
+                    gridFilter: 'ALL', 
+                    
+                    // MULTISORT STATE
+                    sortColumns: [], // [{ key: 'prodDate', order: 'asc' }]
+                    
+                    // Order Filter State - Replaced Boolean
+                    orderFilterStatus: 'ACTIVE', // 'ACTIVE', 'COMPLETED', 'ALL'
+
+                    showFilters: false,
+                    filters: { article: '', commessa: '', priceLine: '', dateStart: '', dateEnd: '' },
+
+                    currentMode: 'VIEW', // 'VIEW', 'ORDER', 'LOT'
+                    activeLotTab: 'IN_LINEA',
+                    
+                    lines: [],
+                    orders: [],
+                    lots: [],
+                    tasks: [],
+                    lotAssignments: [],
+
+                    selectedOrder: null,
+                    selectedLot: null,
+                    selectedLines: [],
+                    assignmentMap: {}, 
+                    selectedLineForDetail: null,
+                    
+                    hoverLine: null,
+                    hoverContext: null,
+                    hoverLotData: null,
+                    tooltipX: 0,
+                    tooltipY: 0,
+
+                    lineSimulators: {} 
+                }
+            },
+            watch: {
+                planningDate(newVal) {
+                    this.resetSelection();
+                    this.selectedLineForDetail = null;
+                    this.offlineDate = newVal;
+                },
+                selectedDept(newVal) {
+                    if (this.selectedLineForDetail) {
+                        const line = this.lines.find(l => l.id === this.selectedLineForDetail);
+                        if (newVal !== 'ALL' && line.dept !== newVal) {
+                            this.selectedLineForDetail = null;
+                        }
+                    }
+                }
+            },
+            computed: {
+                isPastDate() { return this.planningDate < this.todayStr; },
+                isToday() { return this.planningDate === this.todayStr; },
+                isFutureDate() { return this.planningDate > this.todayStr; },
+                
+                canConfirm() {
+                    if (this.isPastDate) return false;
+                    if (this.currentMode === 'ORDER') {
+                        const total = Object.values(this.assignmentMap).reduce((a,b) => a+b, 0);
+                        return this.selectedLines.length > 0 && total > 0;
+                    }
+                    if (this.currentMode === 'LOT') return this.selectedLines.length > 0;
+                    return false;
+                },
+
+                filteredOrders() {
+                    if (this.isPastDate) return []; 
+                    let list = this.orders.filter(o => {
+                        if (this.selectedDept !== 'ALL' && o.dept !== this.selectedDept) return false;
+                        if (o.deliveryDate < this.planningDate) return false;
+                        
+                        const resid = this.getOrderResidual(o);
+                        // FILTER LOGIC
+                        if (this.orderFilterStatus === 'ACTIVE' && resid <= 0) return false;
+                        if (this.orderFilterStatus === 'COMPLETED' && resid > 0) return false;
+
+                        if (this.filters.article && o.articleCode !== this.filters.article) return false;
+                        if (this.filters.commessa && o.commessa !== this.filters.commessa) return false;
+                        if (this.filters.priceLine !== '' && o.priceLine !== parseInt(this.filters.priceLine)) return false;
+                        if (this.filters.dateStart && o.deliveryDate < this.filters.dateStart) return false;
+                        if (this.filters.dateEnd && o.deliveryDate > this.filters.dateEnd) return false;
+
+                        if (this.searchOrder) {
+                            const s = this.searchOrder.toLowerCase();
+                            return o.article.toLowerCase().includes(s) || o.articleCode.includes(s) || o.commessa.toLowerCase().includes(s);
+                        }
+                        return true;
+                    });
+                    return list.sort((a,b) => a.deliveryDate.localeCompare(b.deliveryDate));
+                },
+
+                uniqueArticles() {
+                    const map = new Map();
+                    this.orders.forEach(o => { if (o.deliveryDate >= this.planningDate) map.set(o.articleCode, o.articleDesc); });
+                    return Array.from(map, ([code, desc]) => ({ code, desc }));
+                },
+                uniqueCommesse() {
+                    return [...new Set(this.orders.filter(o => o.deliveryDate >= this.planningDate).map(o => o.commessa))].sort();
+                },
+                
+                visibleLots() {
+                    if (this.activeLotTab === 'FUORI_LINEA') {
+                        return this.lots.filter(l => l.type === 'FUORI_LINEA' && l.storageDate === this.offlineDate);
+                    }
+                    if (this.isPastDate) return []; 
+                    return this.lots.filter(l => l.type === 'IN_LINEA').sort((a,b) => {
+                        if(a.storkTime && !b.storkTime) return -1;
+                        if(!a.storkTime && b.storkTime) return 1;
+                        if(a.storkTime && b.storkTime) return a.storkTime.localeCompare(b.storkTime);
+                        return b.tsStart - a.tsStart;
+                    });
+                },
+                
+                availableOrders() { return this.filteredOrders; },
+                tasksForCurrentDate() { return this.tasks.filter(t => t.prodDate === this.planningDate); },
+                
+                // FIXED GRID LOGIC
+                gridTasks() {
+                    let tasks = this.tasksForCurrentDate;
+                    if (this.selectedLineForDetail) {
+                        tasks = tasks.filter(t => t.lineId === this.selectedLineForDetail);
+                    } else if (this.selectedDept !== 'ALL') {
+                        const validLineIds = this.lines.filter(l => l.dept === this.selectedDept).map(l => l.id);
+                        tasks = tasks.filter(t => validLineIds.includes(t.lineId));
+                    }
+                    if (this.gridFilter === 'RUNNING') {
+                        return tasks.filter(t => t.status !== 'COMPLETATO');
+                    }
+                    if (this.gridFilter === 'DONE') {
+                        return tasks.filter(t => t.status === 'COMPLETATO');
+                    }
+                    return tasks; 
+                },
+
+                // NEW: MULTI-COLUMN SORT LOGIC
+                sortedGridTasks() {
+                    const tasks = [...this.gridTasks];
+                    if (this.sortColumns.length === 0) return tasks;
+
+                    return tasks.sort((a, b) => {
+                        for (const col of this.sortColumns) {
+                            let valA = a[col.key];
+                            let valB = b[col.key];
+                            if (valA == null) valA = '';
+                            if (valB == null) valB = '';
+
+                            if (valA < valB) return col.order === 'asc' ? -1 : 1;
+                            if (valA > valB) return col.order === 'asc' ? 1 : -1;
+                        }
+                        return 0;
+                    });
+                },
+
+                detailTasks() { return this.sortedGridTasks; },
+
+                lineStats() {
+                    const stats = {};
+                    this.lines.forEach(l => { stats[l.id] = { totalAssigned: 0, totalDone: 0 }; });
+                    this.tasksForCurrentDate.forEach(t => {
+                        if(stats[t.lineId]) {
+                            stats[t.lineId].totalAssigned += t.qty;
+                            stats[t.lineId].totalDone += t.done;
+                        }
+                    });
+                    return stats;
+                },
+
+                dynamicCountdown() {
+                    if (this.isPastDate) return "STORICO";
+                    const now = new Date();
+                    const nowTime = now.toTimeString().slice(0,5);
+                    const nextLot = this.lots.filter(l => l.type === 'IN_LINEA').find(l => l.storkTime && l.storkTime > nowTime);
+                    if (!nextLot) return "--:--";
+                    const [h, m] = nextLot.storkTime.split(':');
+                    const target = new Date(); target.setHours(h, m, 0);
+                    const diffMs = target - now;
+                    if(diffMs < 0) return "00:00";
+                    const mins = Math.floor(diffMs / 60000);
+                    const hh = Math.floor(mins / 60);
+                    const mm = mins % 60;
+                    return `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}`;
+                }
+            },
+            methods: {
+                init() {
+                    for(let i=1; i<=10; i++) this.lines.push({ id: `T${i}`, name: `TAGLIO-${String(i).padStart(2,'0')}`, dept: 'TAGLIO', capacity: 400 });
+                    for(let i=1; i<=10; i++) this.lines.push({ id: `I${i}`, name: `IMBALLO-${String(i).padStart(2,'0')}`, dept: 'IMBALLO', capacity: 500 });
+                    
+                    for(let k=0; k<25; k++) this.orders.push(createOrder()); 
+
+                    for (let d = -7; d < 0; d++) {
+                        const histDate = formatYMD(addDays(new Date(), d));
+                        this.generateHistoryData(histDate);
+                        for(let k=0; k<5; k++) this.lots.push(createLot('FUORI_LINEA', d));
+                    }
+                    
+                    for(let i=0; i<10; i++) this.lots.push(createLot('IN_LINEA'));
+                    for(let i=0; i<10; i++) this.lots.push(createLot('FUORI_LINEA')); 
+
+                    // INITIAL SINGLE LOT INIT
+                    const activeLines = this.lines.filter((_, i) => i % 2 === 0);
+                    const availableLots = this.lots.filter(l => l.type === 'IN_LINEA');
+
+                    activeLines.forEach((line, index) => {
+                        const lotIndex = index % availableLots.length;
+                        const lot = availableLots[lotIndex];
+                        const order = randomItem(this.orders.filter(o => o.dept === line.dept && o.deliveryDate >= this.todayStr));
+                        
+                        if (order && lot) {
+                             const q = randomInt(50, 300);
+                             const done = randomInt(10, q - 10);
+                             
+                             this.tasks.push({
+                                id: Date.now() + Math.random(),
+                                createdAt: new Date(),
+                                prodDate: this.todayStr, lineId: line.id, lotCode: lot.code,
+                                article: order.article, articleCode: order.articleCode, commessa: order.commessa, priceLine: order.priceLine,
+                                orderId: order.id, qty: q, done: done, status: 'IN_CORSO',
+                                boxWeight: order.unitWeight * order.itemsPerBox
+                            });
+                            
+                            this.lotAssignments.push({
+                                id: Date.now() + Math.random(), lineId: line.id, date: this.todayStr,
+                                code: lot.code, weightKg: lot.weightKg, initialKg: lot.initialKg, remainingKg: lot.remainingKg,
+                                color: lot.color, consumed: false, boxesCount: 0, productType: 'IN_LINEA'
+                            });
+                        }
+                    });
+
+                    this.lines.forEach(l => this.scheduleNextBox(l.id));
+                    setInterval(this.processSimulation, 1000);
+                    setInterval(() => { if(!this.isPastDate) this.lots.unshift(createLot('IN_LINEA')); }, 30000);
+                    setInterval(() => { this.orders.push(createOrder()); }, 60000);
+                },
+
+                // NEW: SORTING LOGIC
+                sortBy(key) {
+                    const existingIndex = this.sortColumns.findIndex(c => c.key === key);
+                    if (existingIndex > -1) {
+                        const col = this.sortColumns[existingIndex];
+                        if (col.order === 'asc') {
+                            col.order = 'desc';
+                        } else {
+                            // REMOVE
+                            this.sortColumns.splice(existingIndex, 1);
+                        }
+                    } else {
+                        // ADD
+                        this.sortColumns.unshift({ key: key, order: 'asc' });
+                        if (this.sortColumns.length > 3) this.sortColumns.pop();
+                    }
+                },
+
+                clearSorts() {
+                    this.sortColumns = [];
+                },
+
+                getSortIcon(key) {
+                    const colIndex = this.sortColumns.findIndex(c => c.key === key);
+                    if (colIndex === -1) return `<i class="fas fa-sort text-slate-300 ml-1"></i>`;
+                    
+                    const col = this.sortColumns[colIndex];
+                    const icon = col.order === 'asc' ? 'fa-sort-up' : 'fa-sort-down';
+                    const badge = this.sortColumns.length > 1 ? `<span class="text-[8px] align-top ml-0.5">${colIndex + 1}</span>` : '';
+                    return `<i class="fas ${icon} text-indigo-600 ml-1"></i>${badge}`;
+                },
+
+                getOrderClass(order) {
+                    const res = this.getOrderResidual(order);
+                    if (res === 0) return 'bg-green-50 border-green-300 ring-1 ring-green-200 opacity-60';
+                    if (res < order.targetQty) return 'bg-yellow-50 border-yellow-300 ring-1 ring-yellow-200';
+                    return 'bg-white border-slate-200 hover:border-indigo-300';
+                },
+
+                updateTooltipPos(e, lineId, type) {
+                    this.tooltipX = e.clientX + 15; 
+                    this.tooltipY = e.clientY + 15;
+                    this.hoverLine = lineId;
+                },
+
+                resetFilters() {
+                    this.filters = { article: '', commessa: '', priceLine: '', dateStart: '', dateEnd: '' };
+                    this.searchOrder = '';
+                },
+
+                getLineName(id) {
+                    const l = this.lines.find(x => x.id === id);
+                    return l ? l.name : id;
+                },
+
+                getLineStack(lineId) {
+                    return this.lotAssignments.filter(la => la.lineId === lineId && la.date === this.planningDate && !la.consumed);
+                },
+
+                handleLineClick(lineId) {
+                    if (this.currentMode === 'VIEW') {
+                        this.selectLineForDetail(lineId);
+                    } else if (this.showAssignmentControls(this.lines.find(l => l.id === lineId))) {
+                        this.toggleLineSelection(lineId);
+                    }
+                },
+
+                onHoverBar(lineId, type) {
+                    this.hoverLine = lineId;
+                    this.hoverContext = type;
+                    this.hoverLotData = null; 
+                },
+                onHoverLot(lineId, lot) {
+                    this.hoverLine = lineId;
+                    this.hoverContext = 'LOT';
+                    this.hoverLotData = lot;
+                },
+                clearHover() {
+                    this.hoverLine = null;
+                    this.hoverContext = null;
+                    this.hoverLotData = null;
+                },
+
+                generateHistoryData(dateStr) {
+                    this.lines.forEach(line => {
+                        const count = randomInt(4, 10);
+                        for (let k = 0; k < count; k++) {
+                            const q = randomInt(100, 300);
+                            this.tasks.push({
+                                id: Date.now() + Math.random(),
+                                createdAt: new Date(new Date().getTime() - randomInt(100000, 500000)),
+                                prodDate: dateStr,
+                                lineId: line.id,
+                                lotCode: `L-HIST-${randomInt(10,99)}`,
+                                article: `ART-${randomInt(100, 999)}`,
+                                articleCode: `${randomInt(10000, 99999)}`,
+                                orderId: 'HIST',
+                                commessa: `C${randomInt(100,999)}`,
+                                priceLine: randomInt(0,999),
+                                qty: q,
+                                done: q,
+                                status: 'COMPLETATO',
+                                boxWeight: 10
+                            });
+                        }
+                    });
+                },
+
+                selectOrder(order) {
+                    if (this.currentMode === 'LOT' || this.isPastDate) return;
+                    if (this.selectedOrder?.id === order.id) this.resetSelection();
+                    else {
+                        this.currentMode = 'ORDER';
+                        this.selectedOrder = order;
+                        this.selectedLines = [];
+                        this.assignmentMap = {};
+                    }
+                },
+
+                selectLot(lot) {
+                    if (this.currentMode === 'ORDER' || this.isPastDate) return;
+                    if (this.selectedLot?.id === lot.id) this.resetSelection();
+                    else {
+                        this.currentMode = 'LOT';
+                        this.selectedLot = lot;
+                        this.selectedLines = [];
+                    }
+                },
+
+                showAssignmentControls(line) {
+                    if (this.isPastDate) return false;
+                    if (this.currentMode === 'VIEW') return false;
+                    if (this.currentMode === 'ORDER') return line.dept === this.selectedOrder.dept;
+                    if (this.currentMode === 'LOT') return true; 
+                    return false;
+                },
+
+                isLineSelected(lineId) { return this.selectedLines.includes(lineId); },
+
+                toggleLineSelection(lineId) {
+                    const idx = this.selectedLines.indexOf(lineId);
+                    if (idx === -1) this.selectedLines.push(lineId);
+                    else {
+                        this.selectedLines.splice(idx, 1);
+                        delete this.assignmentMap[lineId];
+                    }
+                    if (this.currentMode === 'ORDER') this.recalculateSplit();
+                },
+
+                recalculateSplit() {
+                    if (!this.selectedOrder || this.selectedLines.length === 0) return;
+                    const residual = this.getOrderResidual(this.selectedOrder);
+                    const count = this.selectedLines.length;
+                    const split = Math.floor(residual / count);
+                    const rem = residual % count;
+                    this.selectedLines.forEach((id, i) => {
+                        this.assignmentMap[id] = split + (i === 0 ? rem : 0);
+                    });
+                },
+
+                confirmAssignment() {
+                    if (this.currentMode === 'ORDER') {
+                        this.selectedLines.forEach(lineId => {
+                            const qty = this.assignmentMap[lineId];
+                            if (qty > 0) {
+                                this.tasks.push({
+                                    id: Date.now() + Math.random(),
+                                    createdAt: new Date(),
+                                    prodDate: this.planningDate,
+                                    lineId: lineId,
+                                    lotCode: null, 
+                                    article: this.selectedOrder.article,
+                                    articleCode: this.selectedOrder.articleCode,
+                                    commessa: this.selectedOrder.commessa, 
+                                    priceLine: this.selectedOrder.priceLine,
+                                    orderId: this.selectedOrder.id,
+                                    qty: qty,
+                                    done: 0,
+                                    status: 'DA_FARE',
+                                    boxWeight: this.selectedOrder.unitWeight * this.selectedOrder.itemsPerBox
+                                });
+                                this.scheduleNextBox(lineId);
+                            }
+                        });
+                    } else if (this.currentMode === 'LOT') {
+                        this.selectedLines.forEach(lineId => {
+                            // Add new lot assignment
+                            this.lotAssignments.push({
+                                id: Date.now() + Math.random(),
+                                lineId: lineId,
+                                date: this.planningDate,
+                                code: this.selectedLot.code,
+                                initialKg: this.selectedLot.weightKg,
+                                remainingKg: this.selectedLot.weightKg,
+                                weightKg: this.selectedLot.weightKg,
+                                productType: this.selectedLot.productType,
+                                color: this.selectedLot.color,
+                                consumed: false,
+                                boxesCount: 0
+                            });
+                            
+                            // If it's the only one active, update active tasks
+                            const active = this.getLineStack(lineId);
+                            if (active.length === 1) {
+                                this.updateActiveTaskLot(lineId, active[0]);
+                            }
+                        });
+                    }
+                    this.resetSelection();
+                },
+
+                updateActiveTaskLot(lineId, activeLot) {
+                    if (!activeLot) return;
+                    const tasks = this.tasksForCurrentDate.filter(t => t.lineId === lineId && t.status !== 'COMPLETATO');
+                    tasks.forEach(t => t.lotCode = activeLot.code);
+                },
+
+                resetSelection() {
+                    this.currentMode = 'VIEW';
+                    this.selectedOrder = null;
+                    this.selectedLot = null;
+                    this.selectedLines = [];
+                    this.assignmentMap = {};
+                },
+
+                selectLineForDetail(lineId) { this.selectedLineForDetail = lineId; },
+                
+                getLineStatus(lineId) {
+                    const running = this.tasksForCurrentDate.find(t => t.lineId === lineId && t.status === 'IN_CORSO');
+                    let article = running ? running.articleCode : null; // Use Code for short display
+                    let commessa = running ? running.commessa : null;
+                    let boxConfig = running ? `${(running.boxWeight).toFixed(1)} Kg/cs` : '';
+
+                    if (!article) {
+                        const queued = this.tasksForCurrentDate.find(t => t.lineId === lineId && t.status === 'DA_FARE');
+                        if (queued) {
+                            article = queued.articleCode + ' (Coda)';
+                            commessa = queued.commessa;
+                            boxConfig = `${(queued.boxWeight).toFixed(1)} Kg/cs`;
+                        }
+                    }
+                    const stack = this.getLineStack(lineId);
+                    let lot = (stack.length > 0) ? stack[0].code : '---'; 
+                    return { article, lot, commessa, boxConfig };
+                },
+                
+                getOrderResidual(order) {
+                    const assigned = this.tasks.filter(t => t.orderId === order.id).reduce((s,t) => s + t.qty, 0);
+                    return Math.max(0, order.targetQty - assigned);
+                },
+                getLineResidue(lineId) { 
+                    const s = this.lineStats[lineId]; 
+                    if (!s) return 0;
+                    return Math.max(0, s.totalAssigned - s.totalDone);
+                },
+                getPct(val, max) { return max ? Math.min(100, (val / max) * 100) : 0; },
+                formatNumber(num) { return num ? new Intl.NumberFormat('it-IT').format(num) : '-'; },
+                formatDate(dateStr) { if(!dateStr) return ''; const [y, m, d] = dateStr.split('-'); return `${d}/${m}`; },
+                formatTime(dateObj) { if(!dateObj) return ''; return dateObj.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}); },
+                getGoodsClass(type) {
+                    if(type === 'FRESCO') return 'bg-green-100 text-green-700 border-green-200';
+                    if(type === 'VENDITA GUIDATA') return 'bg-blue-100 text-blue-700 border-blue-200';
+                    return 'bg-red-100 text-red-700 border-red-200';
+                },
+                statusClass(task) {
+                    if(task.status === 'COMPLETATO') return 'bg-green-500';
+                    if(task.status === 'IN_CORSO') return 'bg-amber-400';
+                    return 'bg-slate-300';
+                },
+                deleteOrCloseTask(task) {
+                    if(task.done === 0) this.tasks = this.tasks.filter(t => t.id !== task.id);
+                    else { task.qty = task.done; task.status = 'COMPLETATO'; }
+                },
+
+                scheduleNextBox(lineId) { this.lineSimulators[lineId] = Date.now() + Math.floor(Math.random() * 3000 + 2000); },
+                
+                processSimulation() {
+                    const now = Date.now();
+                    if (this.planningDate !== this.todayStr) return;
+
+                    this.lines.forEach(line => {
+                        if (this.lineSimulators[line.id] && now >= this.lineSimulators[line.id]) {
+                            
+                            const task = this.tasks.find(t => 
+                                t.prodDate === this.todayStr && 
+                                t.lineId === line.id && 
+                                t.status !== 'COMPLETATO'
+                            );
+                            
+                            if (task) {
+                                if (task.status === 'DA_FARE') task.status = 'IN_CORSO';
+                                task.done++;
+                                
+                                const activeAssignments = this.getLineStack(line.id);
+                                
+                                if (activeAssignments.length > 0) {
+                                    const activeLot = activeAssignments[0]; 
+                                    task.lotCode = activeLot.code;
+
+                                    // WEIGHT CONSUMPTION LOGIC
+                                    activeLot.remainingKg -= task.boxWeight;
+                                    
+                                    // Also update global lot list view if needed (optional)
+                                    const globalLot = this.lots.find(l => l.code === activeLot.code);
+                                    if(globalLot) globalLot.remainingKg = activeLot.remainingKg;
+
+                                    // FIX: PROBABILISTIC LOGIC RE-CHECKED
+                                    activeLot.boxesCount++;
+                                    let chance = 0;
+                                    if (activeLot.boxesCount > 15) {
+                                        chance = 0.15 + ((activeLot.boxesCount - 16) * 0.01);
+                                    }
+                                    
+                                    if (activeLot.remainingKg <= 0 || Math.random() < chance) {
+                                        activeLot.consumed = true;
+                                        
+                                        const next = this.getLineStack(line.id); 
+                                        if (next.length > 0) {
+                                            task.lotCode = next[0].code;
+                                        } else {
+                                            task.lotCode = '---';
+                                        }
+                                    }
+                                }
+
+                                if (task.done >= task.qty) task.status = 'COMPLETATO';
+                            }
+                            this.scheduleNextBox(line.id);
+                        }
+                    });
+                }
+            },
+            mounted() {
+                this.init();
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
